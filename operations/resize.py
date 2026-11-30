@@ -49,7 +49,7 @@ def resize(
         if ext in (".jpg", ".jpeg"):
             if image.mode == "RGBA":
                 image = image.convert("RGB")
-            image.save(buf, format="JPEG", quality=jpg_quality, optimize=True)
+            image.save(buf, format="JPEG", quality=jpg_quality, subsampling=0, optimize=True)
         else:
             image.save(buf, format="PNG")
 

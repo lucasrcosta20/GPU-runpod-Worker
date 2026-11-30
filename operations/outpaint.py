@@ -125,7 +125,7 @@ def outpaint(
 
         # Encode result
         buffer = io.BytesIO()
-        result.save(buffer, format="JPEG", quality=95)
+        result.save(buffer, format="JPEG", quality=98, subsampling=0)
         result_b64 = base64.b64encode(buffer.getvalue()).decode("utf-8")
 
         processing_time = time.time() - start

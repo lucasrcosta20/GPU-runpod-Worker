@@ -108,7 +108,7 @@ def upscale(
         buf = io.BytesIO()
         ext = os.path.splitext(filename)[1].lower()
         if ext in (".jpg", ".jpeg"):
-            image.save(buf, format="JPEG", quality=98, optimize=True)
+            image.save(buf, format="JPEG", quality=98, subsampling=0, optimize=True)
         else:
             image.save(buf, format="PNG")
 
