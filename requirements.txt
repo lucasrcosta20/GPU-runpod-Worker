@@ -4,7 +4,10 @@ flask>=2.3.0
 Pillow>=10.0.0
 numpy>=1.24.0
 rembg>=2.0.50
-onnxruntime-gpu>=1.19.0
+# Fixado: sem teto, o pip instala o build mais novo, que é de CUDA 13 (1.32+),
+# e o pod tem CUDA 12.4 + cuDNN 9.1 (do torch 2.4.1). O provedor CUDA não carrega
+# e a remoção de fundo cai para a CPU em silêncio. 1.19.x = CUDA 12 + cuDNN 9.
+onnxruntime-gpu==1.19.2
 spandrel>=0.1.0
 opencv-python-headless>=4.8.0
 

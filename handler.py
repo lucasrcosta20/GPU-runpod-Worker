@@ -14,8 +14,6 @@ executes individual operations.
 
 import os
 
-import runpod
-
 from security.hmac_validator import validate_hmac
 from operations.health import check_health
 from operations.llm import generate as llm_generate
@@ -240,6 +238,10 @@ def _handle_resize(data: dict) -> dict:
 
 def _handle_outpaint(data: dict) -> dict:
     """Route outpaint operation (FLUX.1 Fill Dev)."""
+    from operations.device import accelerator
+    if accelerator() != "cuda":
+        # FLUX Fill precisa de ~24 GB de VRAM NVIDIA: só no Runpod.
+        return {"error": "outpaint indisponível neste worker (requer GPU NVIDIA / Runpod)"}
     image = data.get("image", {})
     image_data = image.get("data", "")
     config = data.get("config", {})
@@ -260,4 +262,6 @@ def _handle_outpaint(data: dict) -> dict:
 
 # Start Runpod Serverless handler (skip when running as Pod HTTP server)
 if os.environ.get("POD_MODE") != "1":
+    import runpod  # só no Serverless; o servidor HTTP (Runpod pod / Mac) não precisa
+
     runpod.serverless.start({"handler": handler})

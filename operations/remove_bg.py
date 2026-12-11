@@ -16,6 +16,7 @@ from typing import Any, Dict
 
 from PIL import Image
 
+from operations import torch_segmentation
 from operations.gpu_info import get_gpu_name
 from operations.ollama_vram import ollama_vram_free
 
@@ -136,6 +137,100 @@ def remove_background(
         }
 
 
+def detect_onnx_cuda() -> bool:
+    """
+    CUDA realmente utilizável pelo onnxruntime (testado uma vez, em cache).
+
+    Usado pela remoção de fundo e pelo /health, que informa o dispositivo
+    real: se o onnxruntime-gpu não casar com o CUDA/cuDNN do pod, o rembg
+    roda na CPU e a app precisa saber.
+    """
+    global _cuda_available
+    # Detect CUDA availability once (test real initialization, not just provider list)
+    if _cuda_available is None:
+        import onnxruntime as ort
+        available_providers = ort.get_available_providers()
+        if "CUDAExecutionProvider" in available_providers:
+            try:
+                # Real test: create a minimal ONNX model and run it with CUDA.
+                # This catches cuDNN missing/incompatible at detection time
+                # rather than failing on the first real rembg inference.
+                #
+                # The model is built as raw protobuf bytes — no `onnx` package needed.
+                # It's a trivial Identity op (X → Y, float[1]).
+                import tempfile
+
+                def _build_minimal_onnx() -> bytes:
+                    """Build minimal valid ONNX model as raw protobuf bytes."""
+                    def varint(n):
+                        out = bytearray()
+                        while n > 0x7F:
+                            out.append((n & 0x7F) | 0x80)
+                            n >>= 7
+                        out.append(n & 0x7F)
+                        return bytes(out)
+
+                    def field(fnum, wire, data):
+                        tag = (fnum << 3) | wire
+                        if wire == 2:  # length-delimited
+                            return varint(tag) + varint(len(data)) + data
+                        if wire == 0:  # varint
+                            return varint(tag) + varint(data)
+                        return b""
+
+                    # TensorTypeProto: elem_type=1 (FLOAT)
+                    tensor_type = field(1, 0, 1)
+                    # TypeProto: tensor_type (field 1)
+                    type_proto = field(1, 2, tensor_type)
+                    # ValueInfoProto for X and Y
+                    vi_x = field(1, 2, b"X") + field(2, 2, type_proto)
+                    vi_y = field(1, 2, b"Y") + field(2, 2, type_proto)
+                    # NodeProto: input="X", output="Y", op_type="Identity"
+                    node = field(1, 2, b"X") + field(2, 2, b"Y") + field(4, 2, b"Identity")
+                    # GraphProto
+                    graph = field(1, 2, node) + field(2, 2, b"test") + field(11, 2, vi_x) + field(12, 2, vi_y)
+                    # OperatorSetIdProto: version=13
+                    opset = field(2, 0, 13)
+                    # ModelProto: ir_version=7, opset_import, graph
+                    return field(1, 0, 7) + field(8, 2, opset) + field(7, 2, graph)
+
+                model_bytes = _build_minimal_onnx()
+                tmp_path = None
+                try:
+                    with tempfile.NamedTemporaryFile(suffix=".onnx", delete=False) as f:
+                        f.write(model_bytes)
+                        tmp_path = f.name
+
+                    test_session = ort.InferenceSession(
+                        tmp_path,
+                        providers=["CUDAExecutionProvider", "CPUExecutionProvider"],
+                    )
+                    active = test_session.get_providers()
+                    del test_session
+                finally:
+                    if tmp_path and os.path.exists(tmp_path):
+                        os.unlink(tmp_path)
+
+                if "CUDAExecutionProvider" in active:
+                    _cuda_available = True
+                    print("[REMBG] CUDAExecutionProvider tested OK — using GPU")
+                else:
+                    _cuda_available = False
+                    print("[REMBG] CUDAExecutionProvider fell back to CPU during test — using CPU only")
+            except Exception as e:
+                _cuda_available = False
+                print(f"[REMBG] CUDAExecutionProvider test failed: {e} — using CPU only")
+        else:
+            _cuda_available = False
+            print("[REMBG] CUDAExecutionProvider not installed — using CPU")
+        if not _cuda_available:
+            # Aviso alto: a remoção de fundo vai ficar ~10x mais lenta.
+            import onnxruntime as ort
+            print(f"[REMBG] ATENÇÃO: remoção de fundo na CPU (onnxruntime {ort.__version__}). "
+                  "Confira se o onnxruntime-gpu instalado é o build de CUDA 12 do requirements.txt.")
+    return bool(_cuda_available)
+
+
 def _get_session(model_name: str) -> Any:
     """
     Get or create rembg session with GPU support (CUDA fallback to CPU).
@@ -144,6 +239,14 @@ def _get_session(model_name: str) -> Any:
     missing or incompatible, falls back to CPU-only and caches that
     decision so subsequent calls skip the slow CUDA init attempt.
     """
+    if model_name not in _sessions and torch_segmentation.supports(model_name):
+        # Mac (MPS): mesma rede em PyTorch na GPU Apple; rembg segue fazendo o recorte.
+        try:
+            _sessions[model_name] = torch_segmentation.TorchSegmentationSession(model_name)
+        except Exception as e:
+            print(f"[REMBG] PyTorch/MPS indisponível para '{model_name}' ({type(e).__name__}: "
+                  f"{str(e)[:200]}) — usando ONNX na CPU")
+
     if model_name not in _sessions:
         import onnxruntime as ort
         from rembg.sessions import sessions_class
@@ -165,82 +268,7 @@ def _get_session(model_name: str) -> Any:
         sess_opts.intra_op_num_threads = 4
         sess_opts.inter_op_num_threads = 4
 
-        # Detect CUDA availability once (test real initialization, not just provider list)
-        if _cuda_available is None:
-            available_providers = ort.get_available_providers()
-            if "CUDAExecutionProvider" in available_providers:
-                try:
-                    # Real test: create a minimal ONNX model and run it with CUDA.
-                    # This catches cuDNN missing/incompatible at detection time
-                    # rather than failing on the first real rembg inference.
-                    #
-                    # The model is built as raw protobuf bytes — no `onnx` package needed.
-                    # It's a trivial Identity op (X → Y, float[1]).
-                    import tempfile
-
-                    def _build_minimal_onnx() -> bytes:
-                        """Build minimal valid ONNX model as raw protobuf bytes."""
-                        def varint(n):
-                            out = bytearray()
-                            while n > 0x7F:
-                                out.append((n & 0x7F) | 0x80)
-                                n >>= 7
-                            out.append(n & 0x7F)
-                            return bytes(out)
-
-                        def field(fnum, wire, data):
-                            tag = (fnum << 3) | wire
-                            if wire == 2:  # length-delimited
-                                return varint(tag) + varint(len(data)) + data
-                            if wire == 0:  # varint
-                                return varint(tag) + varint(data)
-                            return b""
-
-                        # TensorTypeProto: elem_type=1 (FLOAT)
-                        tensor_type = field(1, 0, 1)
-                        # TypeProto: tensor_type (field 1)
-                        type_proto = field(1, 2, tensor_type)
-                        # ValueInfoProto for X and Y
-                        vi_x = field(1, 2, b"X") + field(2, 2, type_proto)
-                        vi_y = field(1, 2, b"Y") + field(2, 2, type_proto)
-                        # NodeProto: input="X", output="Y", op_type="Identity"
-                        node = field(1, 2, b"X") + field(2, 2, b"Y") + field(4, 2, b"Identity")
-                        # GraphProto
-                        graph = field(1, 2, node) + field(2, 2, b"test") + field(11, 2, vi_x) + field(12, 2, vi_y)
-                        # OperatorSetIdProto: version=13
-                        opset = field(2, 0, 13)
-                        # ModelProto: ir_version=7, opset_import, graph
-                        return field(1, 0, 7) + field(8, 2, opset) + field(7, 2, graph)
-
-                    model_bytes = _build_minimal_onnx()
-                    tmp_path = None
-                    try:
-                        with tempfile.NamedTemporaryFile(suffix=".onnx", delete=False) as f:
-                            f.write(model_bytes)
-                            tmp_path = f.name
-
-                        test_session = ort.InferenceSession(
-                            tmp_path,
-                            providers=["CUDAExecutionProvider", "CPUExecutionProvider"],
-                        )
-                        active = test_session.get_providers()
-                        del test_session
-                    finally:
-                        if tmp_path and os.path.exists(tmp_path):
-                            os.unlink(tmp_path)
-
-                    if "CUDAExecutionProvider" in active:
-                        _cuda_available = True
-                        print("[REMBG] CUDAExecutionProvider tested OK — using GPU")
-                    else:
-                        _cuda_available = False
-                        print("[REMBG] CUDAExecutionProvider fell back to CPU during test — using CPU only")
-                except Exception as e:
-                    _cuda_available = False
-                    print(f"[REMBG] CUDAExecutionProvider test failed: {e} — using CPU only")
-            else:
-                _cuda_available = False
-                print("[REMBG] CUDAExecutionProvider not installed — using CPU")
+        detect_onnx_cuda()
 
         # Build provider list based on detection
         if _cuda_available:

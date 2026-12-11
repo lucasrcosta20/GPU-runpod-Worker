@@ -15,7 +15,13 @@ def get_gpu_name() -> str:
         )
         return out.strip().split("\n")[0]
     except Exception:
-        return "unknown"
+        return _apple_gpu_name() or "unknown"
+
+
+def _apple_gpu_name() -> str:
+    """Mac sem nvidia-smi: nome do chip, se a GPU Apple (MPS) estiver em uso."""
+    from operations.device import accelerator, apple_chip_name
+    return f"{apple_chip_name()} (MPS)" if accelerator() == "mps" else ""
 
 
 def get_vram_total_mb() -> int:
@@ -28,7 +34,9 @@ def get_vram_total_mb() -> int:
         )
         return int(out.strip().split("\n")[0])
     except Exception:
-        return 0
+        # Apple Silicon: GPU usa a memória unificada da máquina.
+        from operations.device import unified_memory_mb
+        return unified_memory_mb()
 
 
 def get_vram_free_mb() -> int:

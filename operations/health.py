@@ -14,6 +14,17 @@ from operations.gpu_info import get_gpu_name, get_vram_total_mb, get_vram_free_m
 OLLAMA_URL = "http://localhost:11434"
 
 
+def _bg_removal_device() -> str:
+    try:
+        from operations import torch_segmentation
+        if torch_segmentation.supports("birefnet-general"):
+            return "mps"
+        from operations.remove_bg import detect_onnx_cuda
+        return "cuda" if detect_onnx_cuda() else "cpu"
+    except Exception:
+        return "unknown"
+
+
 def check_health() -> dict:
     """
     Check worker health: GPU device, VRAM, Ollama status, loaded models,
@@ -30,6 +41,9 @@ def check_health() -> dict:
         "ollama_available": False,
         "ollama_num_parallel": int(os.environ.get("OLLAMA_NUM_PARALLEL", 1)),
         "models_loaded": [],
+        # Onde a remoção de fundo roda de fato (cuda / mps / cpu): o onnxruntime
+        # cai para a CPU em silêncio se não casar com o CUDA do pod.
+        "bg_removal_device": _bg_removal_device(),
     }
 
     try:

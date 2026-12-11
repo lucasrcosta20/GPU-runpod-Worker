@@ -147,7 +147,9 @@ def _get_device():
     global _device
     if _device is None:
         import torch
-        _device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        from operations.device import accelerator
+        # cuda no Runpod, mps (GPU Apple) no Mac mini, cpu no resto.
+        _device = torch.device(accelerator())
     return _device
 
 

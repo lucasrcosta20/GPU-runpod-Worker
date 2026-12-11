@@ -175,6 +175,12 @@ def ollama_vram_free(model: str = DEFAULT_MODEL):
     """
     global _active_count
 
+    # Mac mini: o Ollama nativo é o da própria app (memória unificada, sem
+    # disputa de VRAM dedicada). Descarregar o modelo só atrasaria o próximo texto.
+    if os.environ.get("WORKER_MANAGE_OLLAMA_VRAM", "true").strip().lower() == "false":
+        yield
+        return
+
     # If VRAM is held by a job, skip unload entirely
     if is_vram_held():
         print("[VRAM] Held by job, skipping per-request unload")

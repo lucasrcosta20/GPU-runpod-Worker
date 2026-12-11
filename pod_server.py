@@ -303,5 +303,11 @@ def index():
 
 
 if __name__ == "__main__":
+    # Mac mini: modelos na GPU antes do primeiro job (ver torch_segmentation).
+    from operations import torch_segmentation
+    torch_segmentation.preload_in_background(os.environ.get("WORKER_PRELOAD", ""))
+
     port = int(os.environ.get("POD_SERVER_PORT", "8000"))
-    app.run(host="0.0.0.0", port=port, threaded=True)
+    # Runpod: 0.0.0.0 (proxy externo). Mac mini: 127.0.0.1 (só a própria máquina).
+    host = os.environ.get("POD_SERVER_HOST", "0.0.0.0")
+    app.run(host=host, port=port, threaded=True)
