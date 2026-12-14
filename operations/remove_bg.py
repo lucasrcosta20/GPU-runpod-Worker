@@ -64,6 +64,10 @@ def clear_sessions():
     Does NOT reset _cuda_available — that's detected once at startup.
     """
     global _sessions
+    from operations.gpu_info import has_spare_vram
+    if has_spare_vram():
+        # GPU com folga: recarregar o modelo a cada foto custava ~10 s.
+        return
     if _sessions:
         print(f"[REMBG] Clearing {len(_sessions)} cached session(s) to free VRAM")
         _sessions.clear()

@@ -43,7 +43,7 @@ def apple_chip_name() -> str:
         return ""
     try:
         return subprocess.check_output(
-            ["sysctl", "-n", "machdep.cpu.brand_string"], text=True, timeout=5,
+            ["/usr/sbin/sysctl", "-n", "machdep.cpu.brand_string"], text=True, timeout=5,
         ).strip()
     except Exception:
         return "Apple Silicon"
@@ -55,6 +55,6 @@ def unified_memory_mb() -> int:
     if platform.system() != "Darwin":
         return 0
     try:
-        return int(subprocess.check_output(["sysctl", "-n", "hw.memsize"], text=True, timeout=5)) // (1024 * 1024)
+        return int(subprocess.check_output(["/usr/sbin/sysctl", "-n", "hw.memsize"], text=True, timeout=5)) // (1024 * 1024)
     except Exception:
         return 0

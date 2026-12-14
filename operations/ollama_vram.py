@@ -115,6 +115,9 @@ def hold_vram(model: str = DEFAULT_MODEL) -> bool:
     Returns:
         True if VRAM was freed (or already held).
     """
+    from operations.gpu_info import has_spare_vram
+    if has_spare_vram():
+        return True  # cabe tudo na GPU: não descarrega o Ollama
     global _hold_count
 
     with _lock:
@@ -178,6 +181,12 @@ def ollama_vram_free(model: str = DEFAULT_MODEL):
     # Mac mini: o Ollama nativo é o da própria app (memória unificada, sem
     # disputa de VRAM dedicada). Descarregar o modelo só atrasaria o próximo texto.
     if os.environ.get("WORKER_MANAGE_OLLAMA_VRAM", "true").strip().lower() == "false":
+        yield
+        return
+    # GPU com folga (ex.: A6000 48 GB): Ollama e modelo de imagem cabem juntos;
+    # descarregar o Ollama a cada foto só atrasa imagem e texto.
+    from operations.gpu_info import has_spare_vram
+    if has_spare_vram():
         yield
         return
 
